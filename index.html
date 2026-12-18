@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>REALITY WARS</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#07111f;color:#eaf6ff;font-family:Arial,sans-serif;overflow:hidden}
+#app{position:fixed;inset:0}canvas{display:block}
+.panel{position:absolute;background:#071827dd;border:1px solid #36b9d477;border-radius:14px;padding:12px;backdrop-filter:blur(8px)}
+#menu{left:50%;top:50%;transform:translate(-50%,-50%);width:min(92vw,390px);z-index:5}
+h1{margin:0 0 8px;color:#56e5ff;letter-spacing:3px;text-align:center}
+p{color:#b9d4e4;font-size:13px;line-height:1.45}
+input,button{width:100%;padding:12px;margin:5px 0;border-radius:9px;border:1px solid #318ba5;background:#102b3e;color:white;font-size:15px}
+button{background:#087eaa;font-weight:bold;border:0}
+#hud{display:none;inset:10px 10px auto;z-index:3;pointer-events:none}
+#hud>*{pointer-events:auto}
+#status{font-size:12px;color:#9cecff}
+#controls{display:none;position:absolute;bottom:18px;left:12px;right:12px;z-index:4;display:none;justify-content:space-between;align-items:end}
+.ctrl{width:92px;height:92px;border-radius:50%;background:#0b7299bb;border:2px solid #7aeaff;color:white;font-weight:bold}
+#actions{display:flex;gap:10px;align-items:end}
+#actions button{width:76px;height:76px;border-radius:50%;padding:5px}
+#players{font-size:12px;max-height:90px;overflow:auto}
+.small{font-size:11px;color:#8eb5c8}
+</style>
+</head>
+<body><div id="app"></div>
+<div id="menu" class="panel">
+<h1>REALITY WARS</h1><p>Online multiplayer energy arena prototype. Join the same room with friends.</p>
+<input id="playerName" maxlength="18" placeholder="Player name" value="Player">
+<input id="roomCode" maxlength="12" placeholder="Room code (e.g. WAR786)" value="WAR786">
+<input id="serverUrl" placeholder="wss://your-service.onrender.com">
+<button id="connectBtn">CONNECT & ENTER</button>
+<div id="status">Server: not connected</div>
+<p class="small">For online play, enter your deployed server's WSS URL. This prototype uses fictional energy effects only.</p>
+</div>
+<div id="hud" class="panel">
+<div><b>REALITY WARS</b> <span id="roomLabel" class="small"></span></div>
+<div id="players">Players: 1</div>
+<div id="gameStatus" class="small">Connected locally</div>
+</div>
+<div id="controls">
+<button class="ctrl" id="moveBtn">MOVE</button>
+<div id="actions"><button id="energyBtn">ENERGY</button><button id="magicBtn">MAGIC</button><button id="shieldBtn">SHIELD</button></div>
+</div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const app=document.querySelector('#app');
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x07111f);
+scene.fog=new THREE.Fog(0x07111f,18,55);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,100);
+camera.position.set(0,2.2,7);
+const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'low-power'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);app.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0x9bdfff,0x152033,2));
+const light=new THREE.DirectionalLight(0xffffff,1.2);light.position.set(4,8,5);scene.add(light);
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(60,60),new THREE.MeshStandardMaterial({color:0x142c3c,roughness:1}));
+floor.rotation.x=-Math.PI/2;floor.position.y=-.15;scene.add(floor);
+const grid=new THREE.GridHelper(60,40,0x1c718a,0x174156);grid.position.y=-.13;scene.add(grid);
+const core=new THREE.Mesh(new THREE.IcosahedronGeometry(.75,1),new THREE.MeshStandardMaterial({color:0x16c9ff,emissive:0x087aa5,emissiveIntensity:1.8,roughness:.25,metalness:.3}));
+core.position.set(0,1.3,-5);scene.add(core);
+const ring=new THREE.Mesh(new THREE.TorusGeometry(1.15,.035,8,48),new THREE.MeshBasicMaterial({color:0x5beaff}));ring.position.copy(core.position);ring.rotation.x=Math.PI/2;scene.add(ring);
+const avatars=new Map();let ws=null,meId='local',room='WAR786',playerName='Player',move=false,shieldUntil=0;
+function makeAvatar(id,name,x=0,z=-2){
+ const g=new THREE.Group();const body=new THREE.Mesh(new THREE.CapsuleGeometry(.35,.85,3,8),new THREE.MeshStandardMaterial({color:0x19b9e8,emissive:0x06445b}));body.position.y=.85;g.add(body);
+ const head=new THREE.Mesh(new THREE.SphereGeometry(.24,10,8),new THREE.MeshStandardMaterial({color:0xd5f5ff}));head.position.y=1.55;g.add(head);g.position.set(x,0,z);scene.add(g);avatars.set(id,{group:g,name});
+}
+makeAvatar(meId,playerName,0,2);
+function say(s){document.querySelector('#status').textContent=s;document.querySelector('#gameStatus').textContent=s}
+function send(data){if(ws&&ws.readyState===1)ws.send(JSON.stringify(data))}
+function pulse(kind){
+ const color=kind==='magic'?0xc17aff:kind==='shield'?0x5effa4:0x20dfff;
+ const ball=new THREE.Mesh(new THREE.SphereGeometry(.22,12,10),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.95}));
+ ball.position.copy(camera.position);ball.position.y-=.25;const dir=new THREE.Vector3();camera.getWorldDirection(dir);ball.userData.v=dir.multiplyScalar(.45);ball.userData.life=45;scene.add(ball);effects.push(ball);send({type:'pulse',kind});
+}
+const effects=[];
+function connect(){
+ playerName=document.querySelector('#playerName').value.trim()||'Player';room=document.querySelector('#roomCode').value.trim()||'WAR786';
+ const url=document.querySelector('#serverUrl').value.trim();
+ if(!url){say('Enter your deployed WSS server URL first.');return}
+ try{ws=new WebSocket(url)}catch(e){say('Invalid server URL');return}
+ say('Connecting...');
+ ws.onopen=()=>{say('Connected. Joining room...');send({type:'join',room,name:playerName})};
+ ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}
+ if(m.type==='welcome'){meId=m.id;document.querySelector('#menu').style.display='none';document.querySelector('#hud').style.display='block';document.querySelector('#controls').style.display='flex';document.querySelector('#roomLabel').textContent=' • '+room;makeAvatar(meId,playerName,0,2);say('Online room joined');}
+ if(m.type==='players'){document.querySelector('#players').textContent='Players: '+m.players.length+' / 8 — '+m.players.map(p=>p.name).join(', ');m.players.forEach((p,i)=>{if(p.id!==meId&&!avatars.has(p.id))makeAvatar(p.id,p.name,(i%3-1)*2,-2-Math.floor(i/3)*2)})}
+ if(m.type==='pulse'&&m.id!==meId){pulseVisual(m.kind)}
+ if(m.type==='left'){const a=avatars.get(m.id);if(a){scene.remove(a.group);avatars.delete(m.id)}}
+ };
+ ws.onclose=()=>say('Disconnected. Check server URL and try again.');
+ ws.onerror=()=>say('Connection error. Check the WSS URL.');
+}
+function pulseVisual(kind){const c=kind==='magic'?0xc17aff:kind==='shield'?0x5effa4:0x20dfff;const o=new THREE.Mesh(new THREE.TorusGeometry(.5,.08,8,24),new THREE.MeshBasicMaterial({color:c}));o.position.set((Math.random()-.5)*4,1,-3);o.userData.life=35;scene.add(o);effects.push(o)}
+document.querySelector('#connectBtn').onclick=connect;
+document.querySelector('#energyBtn').onclick=()=>pulse('energy');
+document.querySelector('#magicBtn').onclick=()=>pulse('magic');
+document.querySelector('#shieldBtn').onclick=()=>{shieldUntil=performance.now()+2500;pulse('shield')};
+document.querySelector('#moveBtn').onpointerdown=()=>move=true;
+document.querySelector('#moveBtn').onpointerup=()=>move=false;
+document.querySelector('#moveBtn').onpointerleave=()=>move=false;
+let last=0;
+function animate(t){requestAnimationFrame(animate);const dt=Math.min((t-last)/16.7,2)||1;last=t;
+ core.rotation.y+=.008*dt;core.rotation.x+=.003*dt;ring.rotation.z+=.012*dt;
+ if(move){camera.position.z-=.045*dt;if(camera.position.z< -2)camera.position.z=7}
+ effects.forEach((o,i)=>{if(o.userData.v)o.position.add(o.userData.v);o.userData.life--;if(o.userData.life<=0){scene.remove(o);effects.splice(i,1)}});
+ renderer.render(scene,camera)}
+requestAnimationFrame(animate);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script></body></html>
